@@ -26,6 +26,7 @@
 - [5. Gestão Ágil no Jira & Convenção de Commits](#5-gestão-ágil-no-jira--convenção-de-commits)
 - [6. Arquitetura do Repositório (`force-app`)](#6-arquitetura-do-repositório-force-app)
 - [7. Como Fazer Deploy e Testar na Org](#7-como-fazer-deploy-e-testar-na-org)
+- [8. Limitações Conhecidas e Próximos Passos](#8-limitações-conhecidas-e-próximos-passos)
 
 ---
 
@@ -54,7 +55,7 @@ graph TD
 | :--- | :--- | :--- |
 | **1. Ineficiência Orçamentária** | • 1.1 Aprovações informais e ausência de alçadas.<br>• 1.2 Ilusão do CPL barato vs. Receita Real.<br>• 1.3 Custos ocultos e campanhas "zumbis" sem prazo. | Estouro de verba; corte equivocado de eventos lucrativos por falta de cálculo de ROI; alocação cega de recursos. |
 | **2. Fragilidade Cadastral & Territorial** | • 2.1 Peculiaridades de CEP no Brasil (cidades com CEP `-000`).<br>• 2.2 Conflito de fronteira territorial (Matriz vs. Filial).<br>• 2.3 Leads fora da zona de atendimento logístico. | Disputa interna entre filiais; envio de leads para equipes do estado errado; cliente abordado em duplicidade. |
-| **3. Perda de Speed-to-Lead** | • 3.1 Leads represados por ausência de SLA regional.<br>• 3.2 Ausência de escalonamento e transbordo automático.<br>• 3.3 Sobrecarga cognitiva do SDR (múltiplas telas). | Queda de até 60% na probabilidade de conversão após 30 minutos sem contato; lead esfria e busca a concorrência. |
+| **3. Perda de Speed-to-Lead** | • 3.1 Leads represados por ausência de SLA regional.<br>• 3.2 Ausência de escalonamento e transbordo automático.<br>• 3.3 Sobrecarga cognitiva do SDR (múltiplas telas). | Quanto mais tempo sem contato, menor a chance de conversão; o lead esfria e busca a concorrência (a janela de 30 min é uma premissa de negócio do projeto, não um dado medido). |
 | **4. Qualificação & Abordagem Frágil** | • 4.1 Atendimento no "feeling" sem priorização (falta de Lead Scoring).<br>• 4.2 Ruptura sociocultural no pitch comercial. | SDR atende por ordem de chegada; contatos de alto valor ficam atrás de curiosos; pitch com jargão que afasta clientes do interior. |
 | **5. Descarte Silencioso & Apagão de ROI** | • 5.1 Descarte de leads sem feedback para o Marketing.<br>• 5.2 Metas regionais opacas e falta de ROI consolidado. | Marketing segue gastando verba atraindo o perfil errado; diretoria só descobre perda de meta no fim do trimestre. |
 
@@ -62,91 +63,76 @@ graph TD
 
 ## 2. A Solução: Plataforma GeoLead AI
 
-O **GeoLead AI** é uma plataforma desenvolvida dentro do Salesforce que resolve os principais gargalos de vendas regionais: **o orçamento de marketing é gasto sem controle formal, os leads chegam com CEP incorreto, demoram para ser atendidos e acabam fechando com a concorrência.**
-
-A solução conecta 5 etapas em um fluxo contínuo e integrado:
+O **GeoLead AI** é uma plataforma dentro do Salesforce para vendas regionais: controla a verba de campanhas, valida o CEP do lead, roteia para a praça certa, dá uma nota **explicável** e cobra o atendimento em até 30 minutos.
 
 ```mermaid
 flowchart LR
-    M1["1. Controle de Verba<br/>(Aprovação de Orçamento)"] --> M2["2. Validação de CEP<br/>(Busca ViaCEP e Praça)"]
-    M2 --> M3["3. Nota do Lead<br/>(Lead Scoring Ponderado)"]
-    M3 --> M4["4. Atendimento Rápido<br/>(Cockpit LWC e SLA 30 min)"]
-    M4 --> M5["5. Fechamento & ROI<br/>(Relatórios em Tempo Real)"]
+    M1["1. Governança de Campanha<br/>(travas + aprovação)"] --> M2["2. Captura + ViaCEP<br/>(fallback CEP -000)"]
+    M2 --> M3["3. Roteamento + Lead Score<br/>(regras explicáveis)"]
+    M3 --> M4["4. Cockpit do SDR<br/>(SLA 30 min + transbordo)"]
+    M4 --> M5["5. Conversão & ROI<br/>(histórico + roll-ups)"]
 ```
 
-### Como Funciona Cada Módulo (Explicado de Forma Simples e Detalhada)
+### O que está implementado no repositório
 
-#### 1. Controle de Verba e Governança (Fim das campanhas sem controle)
-* **O que resolve:** Impede que equipes gastem verba da empresa em eventos ou anúncios digitais sem autorização formal e sem meta clara de faturamento.
-* **Como funciona na prática:**
-  * Toda campanha criada no Salesforce (`Campanha_Regional__c`) é classificada pelo seu canal: `Digital`, `Evento` ou `Parceiro` (via *Record Types*).
-  * **Aprovação automática em 2 níveis:**
-    * Campanhas de até **R$ 15.000** precisam apenas da aprovação do **Coordenador Regional**.
-    * Campanhas acima de **R$ 15.000** exigem aprovação adicional do **Diretor Comercial**.
-  * Enquanto o processo de aprovação está em andamento, o registro fica bloqueado para edição (*Lock Record*), impedindo alterações indevidas no orçamento.
-  * **Trava automática:** Nenhuma campanha pode ser ativada se não tiver uma data final estipulada e uma meta regional atrelada (`Meta_Regional__c`).
+#### 1. Governança de campanha
+* `Campanha_Regional__c` com canal (`Digital`, `Evento`, `Parceiro`), orçamento, custo real, receita, ROI real e `Dias_Restantes__c`.
+* **Validation rules:** término depois do início, orçamento positivo, campanha ativa exige data de término, custo não pode passar de 110% do orçamento.
+* **Trigger (`CampanhaTriggerHandler`):** para ficar `Ativa` a campanha precisa ter estado `Aprovada` antes e ao menos uma `Meta_Regional__c`.
+* **Alçada de aprovação:** o campo `Alcada_Aprovacao__c` indica 1 nível (até R$ 15.000, Coordenador) ou 2 níveis (acima disso, Coordenador + Diretor). O *Approval Process* em si é configurado na org (ver `docs/GUIA_SALESFORCE.md`).
 
-#### 2. Validação de CEP e Roteamento Regional (GeoEngine)
-* **O que resolve:** Evita que um cliente do Nordeste seja atendido por um vendedor do Sudeste, ou que cadastros com CEP incompleto fiquem abandonados no sistema.
-* **Como funciona na prática:**
-  * Ao informar o CEP de 8 dígitos na tela do lead (`Interesse_Captado__c`), o Salesforce conecta via internet com a API pública do **ViaCEP** através de código Apex (`ViaCEPCalloutService.cls` com processamento assíncrono via `ViaCEPQueueable.cls`).
-  * O sistema preenche automaticamente Rua, Bairro, Cidade e Estado no objeto `Endereco_Integrado__c`.
-  * **Tratamento para cidades do interior (Fallback CEP único):** Milhares de municípios do interior possuem apenas um CEP geral (terminado em `-000`). O GeoLead AI reconhece essa situação, preenche Cidade e Estado automaticamente e libera a tela para o preenchimento manual da rua, gravando log de auditoria sem travar a operação.
-  * O sistema identifica o estado e vincula o lead diretamente à **Região Comercial** correta (`Regiao_Comercial__c`), transferindo o registro para a fila do time de vendas daquela praça.
+#### 2. Captura, ViaCEP e roteamento territorial
+* **LWC `geoLeadCapture`:** o vendedor digita o CEP, o Apex (`ViaCEPService`) consulta o ViaCEP e preenche rua, bairro, cidade e UF.
+* **Fallback CEP único (`-000`):** quando o município tem CEP único, cidade e UF vêm preenchidas e o logradouro vira campo manual obrigatório.
+* **Duplicidade:** `GeoLeadCaptureController` bloqueia lead com mesmo e-mail ou CNPJ.
+* **Reprocessamento assíncrono:** se um `Endereco_Integrado__c` é criado só com CEP (importação, por exemplo), `ViaCEPQueueable` consulta o ViaCEP depois, registra status e log, e dispara o roteamento.
+* **Roteamento (`TerritorialRoutingService`):** casa UF + cidade com a `Regiao_Comercial__c`; se houver mais de uma na UF, prefere a cidade-polo e depois a maior taxa histórica.
 
-#### 3. Nota Automática do Lead (Lead Scoring com explicação)
-* **O que resolve:** Acaba com o atendimento aleatório no "feeling", direcionando o tempo do vendedor prioritariamente para os contatos com maior chance de compra.
-* **Como funciona na prática:**
-  * O sistema calcula uma nota de **0 a 100** para cada contato no objeto `Lead_Score__c`, combinando três pilares:
-    1. **Origem do Lead (30%):** Eventos presenciais e parceiros homologados recebem peso superior a cadastros avulsos da web.
-    2. **Perfil Cadastral (40%):** Tomadores de decisão (Diretores, Gerentes) pontuam mais alto do que cargos operacionais.
-    3. **Taxa Histórica da Região (30%):** Praças que historicamente convertem mais aumentam a nota final do contato.
-  * **Explicabilidade da nota:** O vendedor não vê apenas um número frio; o sistema exibe os 3 principais fatores que compuseram a nota (ex: *"Diretor de Compras (+30)"*, *"Região com alta conversão (+20)"*), permitindo que ele entenda o potencial da oportunidade.
+#### 3. Lead Score explicável (regras, não LLM)
+Nota 0-100 = **Canal 30% + Perfil do cargo 40% + Praça 30%** (`LeadScoringService`).
 
-#### 4. Atendimento Rápido em até 30 Minutos (Cockpit do Vendedor e Alerta de SLA)
-* **O que resolve:** Contatar o lead nos primeiros 30 minutos multiplica a chance de conversão; após esse tempo, o cliente esfria e procura alternativas no mercado.
-* **Como funciona na prática:**
-  * **Cockpit Regional (LWC `regionalLeadCockpit`):** O vendedor atua em um painel unificado em Lightning Web Components que lista os leads ordenados pela pontuação (Lead Score) com um **semáforo de tempo visual**:
-    * **Verde:** Menos de 15 minutos na fila (Dentro da janela ideal de contato).
-    * **Amarelo:** Entre 15 e 30 minutos (Alerta de prazo de atendimento prestes a expirar).
-    * **Vermelho:** Mais de 30 minutos (SLA estourado, exigindo ação prioritária).
-  * **Transbordo Automático por Flow:** Se o lead permanecer mais de 30 minutos sem o primeiro atendimento do vendedor, um fluxo automático (*Record-Triggered Flow*) transfere o contato para a fila de transbordo e envia notificação imediata ao Coordenador de Vendas.
-  * **Assistente de Vendas Regional (LWC `aiSalesPitchAssistant`):** Componente que sintetiza a campanha de origem e gera roteiro de abordagem comercial customizado com as características e dores da região do comprador.
-  * **Trava Anti-Descarte Silencioso:** Qualquer descarte de oportunidade exige o preenchimento de *Motivo de Perda*, fornecendo dados ao marketing sobre motivos de objeção.
+| Pilar | Como pontua |
+| :--- | :--- |
+| Canal (30%) | Evento 90, Parceiro 75, Digital 55 |
+| Perfil (40%) | C-Level 100, Proprietário/Sócio 95, Gerente 75, Coordenador 55, Analista 30 |
+| Praça (30%) | Taxa histórica da região (40% ou mais = 100) |
 
-#### 5. Fechamento de Vendas e Cálculo de Lucro Real (Analytics e Dashboards)
-* **O que resolve:** Oferece visão em tempo real para a diretoria sobre o retorno financeiro exato de cada centavo gasto em campanhas regionais.
-* **Como funciona na prática:**
-  * Ao converter uma venda, um registro imutável é criado no objeto `Historico_Conversao__c`, gravando tempo de ciclo, receita gerada e vendedor responsável.
-  * Fórmulas nativas e *Roll-Up Summaries* no objeto `Campanha_Regional__c` calculam automaticamente o **ROI Real**: `(Receita Gerada - Orçamento) / Orçamento`.
-  * **Dois painéis visuais (Dashboards):**
-    * **Dashboard Operacional:** Acompanhamento diário da fila de leads, cumprimento da meta de SLA de 30 minutos e taxa de conversão por vendedor.
-    * **Dashboard Executivo:** Visão C-Level comparando retorno financeiro por praça, eficiência por canal de marketing e percentual de atingimento das cotas cadastradas em `Meta_Regional__c`.
+Faixas: **P1** (75 ou mais, atender em até 15 min), **P2** (40 a 74, até 30 min), **P3** (abaixo de 40, nutrição). O texto de explicabilidade lista cada fator com os pontos que ele deu, por exemplo `+30 pts: Cargo C-Level (nota 100 x 40%)`. Os pesos estão no código e são auditáveis.
+
+#### 4. Cockpit do SDR e SLA
+* **LWC `geoLeadCockpit`:** fila ordenada por score, semáforo de SLA (verde < 15 min, amarelo 15-30, vermelho > 30), botões de primeiro contato, converter (com valor estimado) e descartar (com **motivo obrigatório**), além de visão executiva com ROI por canal. Todos os números vêm da org; sem dados, a tela mostra estado vazio.
+* **Flow `SLA_Transbordo_30min`:** 30 minutos após a criação, se não houve primeiro contato, marca o lead como "Transbordado por SLA" e cria uma tarefa de alta prioridade para o gestor da região.
+* **Pitch:** texto gerado por *template* a partir de campanha, região e dor logística cadastrada. Não usa LLM nesta versão.
+
+#### 5. Conversão e ROI
+* **Flow `Conversao_Gera_Historico`:** ao converter, cria `Historico_Conversao__c` (receita, ciclo de vendas, speed-to-lead, vendedor).
+* **Trigger `HistoricoConversaoTrigger`:** consolida receita na campanha e atingimento na `Meta_Regional__c`.
+* **ROI real:** `(Receita - Custo real) / Custo real`, calculado em campo fórmula.
 
 ---
 
-## 3. Conformidade com os Requisitos Obrigatórios do Edital
+## 3. Conformidade com os Requisitos do Edital
 
-O projeto foi rigorosamente desenhado para atender e superar todos os critérios de avaliação da Capgemini:
+Legenda: ✅ está no repositório e sobe com o deploy · 🛠 é configurado na org (passo a passo em [`docs/GUIA_SALESFORCE.md`](docs/GUIA_SALESFORCE.md)).
 
-| Requisito do Edital | Aplicação no GeoLead AI | Artefato Gerado no Salesforce |
-| :--- | :--- | :--- |
-| **Segurança: Perfis** | Perfis Operacional (SDR), Gestor (Coordenador) e Administrativo (Diretor). | `Perfil_Operacional`, `Perfil_Gestor`, `Perfil_Administrativo` |
-| **Segurança: Papéis** | Role Hierarchy estruturada verticalmente: Operador ➔ Coordenador ➔ Diretor. | Árvore de Papéis no Setup da Org |
-| **Segurança: Compartilhamento** | Sharing Rules territoriais por `Regiao_Comercial__c` e Permission Sets de auditoria. | Criteria-Based Sharing Rules & `GeoLead_Auditor` PermSet |
-| **Dados: Mínimo 5 Objetos** | **7 Objetos Customizados:** `Campanha_Regional__c`, `Interesse_Captado__c`, `Lead_Score__c`, `Regiao_Comercial__c`, `Historico_Conversao__c`, `Meta_Regional__c` e `Endereco_Integrado__c`. | Objetos no schema SFDX sob `force-app/main/default/objects/` |
-| **Dados: Relacionamentos** | Master-Detail (Campanha ➔ Interesse e Meta) e Lookups (Região, Endereço, Histórico). | Schema relacional de dados com integridade referencial |
-| **Dados: Fórmulas & Roll-Ups** | `Score_Final__c`, `ROI__c`, `Dias_Restantes__c`, soma de leads convertidos e receita gerada. | Roll-Up Summaries e Custom Formula Fields |
-| **Dados: Record Types** | Segmentação em 3 tipos de campanha: `Digital`, `Evento` e `Parceiro`. | Record Types no objeto `Campanha_Regional__c` |
-| **Automação: Flows** | **3 Record-Triggered Flows** (Roteamento, SLA/Transbordo e Conversão) + **1 Screen Flow** com Subflow de checagem de duplicidade. | Fluxos declarativos sob `force-app/main/default/flows/` |
-| **Processo de Aprovação** | Aprovação de Orçamento de Campanha em 2 Níveis com alçadas por valor e bloqueio de edição. | Approval Process configurado no Salesforce |
-| **Apex: Trigger Framework** | Padrão arquitetural corporativo com separação de responsabilidades (Handler + Service). | `CampanhaTriggerHandler`, `InteresseCaptadoTriggerHandler` |
-| **Apex: Integração ViaCEP** | Callout REST Apex para API ViaCEP, Queueable Apex assíncrono e logs em `Endereco_Integrado__c`. | `ViaCEPCalloutService.cls` e `ViaCEPQueueable.cls` |
-| **Apex: Testes Unitários** | Classes de teste unitário com mocks de chamada HTTP (`HttpCalloutMock`) e **cobertura $\ge 85\%$**. | `ViaCEPCalloutServiceTest.cls`, etc. |
-| **Interface: Lightning App** | Lightning App personalizada (`GeoLead AI`) com navegação, Dynamic Forms e Dynamic Actions. | `GeoLead_AI.app-meta.xml` e Lightning Record Pages |
-| **Interface: 2 a 3 LWCs** | 3 LWCs modernos: `regionalLeadCockpit`, `cepAddressLookup` e `aiSalesPitchAssistant`. | Componentes sob `force-app/main/default/lwc/` |
-| **Analytics: Dashboards** | Dashboard Executivo (ROI, Metas, Receita) e Dashboard Operacional (SLA, Fila, Canais). | Dashboards e Relatórios nativos do Salesforce |
-| **Construção da Marca** | Identidade visual, proposta de valor, logomarca e posicionamento de mercado estruturados. | Marca **GeoLead AI** documentada no repositório |
+| Requisito | Como atendemos | Status |
+| :--- | :--- | :---: |
+| Segurança: perfis | Usamos **Permission Sets** por função (`GeoLead_AI_Manager`, `GeoLead_SDR`, `GeoLead_Auditor`) sobre um perfil padrão | ✅ |
+| Segurança: papéis | Hierarquia SDR → Coordenador Regional → Diretor Comercial (`roles/`) | ✅ |
+| Segurança: compartilhamento | Sharing rule por região | 🛠 |
+| Dados: mínimo 5 objetos | **7 objetos customizados** | ✅ |
+| Dados: relacionamentos | Master-Detail (Campanha → Interesse e Meta) e Lookups (Região, Endereço, Histórico, Score) | ✅ |
+| Dados: fórmulas e roll-ups | `ROI_Real__c`, `Dias_Restantes__c`, `Alcada_Aprovacao__c`, `Score_Final__c`, `Total_Leads_Captados__c`, `Tempo_SLA_Minutos__c` etc. | ✅ |
+| Dados: validation rules | 8 regras | ✅ |
+| Dados: record types | Digital / Evento / Parceiro | 🛠 |
+| Automação: flows | 2 Record-Triggered Flows (SLA/transbordo e histórico de conversão) | ✅ |
+| Processo de aprovação | 2 níveis por alçada de valor, com bloqueio de registro | 🛠 |
+| Apex: padrão de trigger | Trigger + Handler + Services | ✅ |
+| Apex: integração | Callout REST ViaCEP, Queueable, Remote Site Setting | ✅ |
+| Apex: testes | 8 classes de teste (com `HttpCalloutMock` para o ViaCEP). A cobertura real deve ser conferida na org com `sf apex run test -c` | ✅ |
+| Interface: Lightning App | App `GeoLead AI` com abas dos objetos e do Cockpit | ✅ |
+| Interface: LWCs | 2 LWCs: `geoLeadCockpit` e `geoLeadCapture` | ✅ |
+| Analytics: dashboards | Relatórios e dashboards sobre os roll-ups | 🛠 |
 
 ---
 
@@ -162,19 +148,19 @@ graph TD
     end
 
     subgraph S2 ["Squad 2: Segurança & UX Declarativa"]
-        R3["Especialista em Segurança<br/>(3 Perfis, Role Hierarchy e Sharing Rules)"]
+        R3["Especialista em Segurança<br/>(3 Permission Sets, Role Hierarchy e Sharing Rules)"]
         R4["Especialista em UX Declarativa<br/>(Dynamic Forms, Layouts e Dynamic Actions)"]
     end
 
     subgraph S3 ["Squad 3: Automações No-Code & Processos"]
         R5["Especialista em Flows<br/>(3 Record-Triggered Flows de Roteamento e SLA)"]
-        R6["Especialista em Processos de Negócio<br/>(Aprovação em 2 Níveis e Screen Flow)"]
+        R6["Especialista em Processos de Negócio<br/>(Aprovação em 2 Níveis )"]
     end
 
     subgraph S4 ["Squad 4: Liderança & Engenharia Full-Stack"]
         R7["Tech Lead & Engenheiro de Core Apex / QA<br/>(Liderança Geral, Triggers, ViaCEP REST e Testes >= 85%)"]
         R8["Co-Lead Técnico & Arquiteto de Soluções<br/>(Code Review, Governança, Suporte às Squads e DevOps)"]
-        R9["Desenvolvedor Front-End & Interfaces LWC<br/>(3 LWCs, Dashboards Executivo/Operacional e Lightning App)"]
+        R9["Desenvolvedor Front-End & Interfaces LWC<br/>(2 LWCs, Dashboards Executivo/Operacional e Lightning App)"]
     end
 
     S1 --> S2
@@ -186,13 +172,13 @@ graph TD
 | :--- | :--- | :--- |
 | **Squad 1: Dados & Métricas** | **Arquiteto de Dados** | 7 Objetos Customizados, Relacionamentos (Master-Detail/Lookup) e Record Types de Campanha. |
 | | **Engenheiro de Métricas** | Campos Fórmulas (Score, ROI Real, Dias Restantes), Roll-Up Summaries e Regras de Validação. |
-| **Squad 2: Segurança & UX Declarativa** | **Especialista em Segurança** | 3 Perfis de Acesso, Role Hierarchy (Hierarquia de Papéis) e Sharing Rules Territoriais. |
+| **Squad 2: Segurança & UX Declarativa** | **Especialista em Segurança** | 3 Permission Sets (Manager, SDR, Auditor), Role Hierarchy (Hierarquia de Papéis) e Sharing Rules Territoriais. |
 | | **Especialista em UX Declarativa** | Lightning Record Pages, Dynamic Forms e Dynamic Actions contextuais. |
 | **Squad 3: Automações No-Code & Processos** | **Especialista em Flows** | 3 Record-Triggered Flows (Roteamento Territorial, SLA/Transbordo e Histórico na Conversão). |
-| | **Especialista em Processos de Negócio** | Processo de Aprovação em 2 Níveis de Orçamento e Screen Flow com Subflow de Duplicidade. |
+| | **Especialista em Processos de Negócio** | Processo de Aprovação em 2 Níveis de Orçamento; a checagem de duplicidade fica no Apex da captura. |
 | **Squad 4: Liderança & Engenharia Full-Stack** | **Tech Lead & Core Apex / QA** | Arquitetura Geral, Callout ViaCEP REST, Trigger Framework Corporativo e Testes Unitários ($\ge 85\%$). |
 | | **Co-Lead Técnico & Arquiteto de Soluções** | Code Review de PRs, Alinhamento Técnico entre Squads, Homologação e DevOps SFDX. |
-| | **Desenvolvedor Front-End & Interfaces LWC** | Construção dos 3 LWCs (Cockpit SLA, Busca CEP e Pitch IA), Dashboards e Lightning App. |
+| | **Desenvolvedor Front-End & Interfaces LWC** | Construção dos 2 LWCs (Cockpit do SDR e Captura com ViaCEP), Dashboards e Lightning App. |
 
 ---
 
@@ -202,9 +188,9 @@ O projeto é gerenciado ativamente no **Jira Software Cloud**:
 **Painel do Jira:** [geolead-ai.atlassian.net](https://geolead-ai.atlassian.net/jira/software/projects/SCRUM/boards/1/backlog)
 
 ### Estrutura de Sprints
-* **Sprint 1 — Fundação:** Modelagem dos 7 Objetos, Fórmulas de ROI, Perfis e Role Hierarchy. *(Squad 1 e Segurança)*
-* **Sprint 2 — Engenharia:** 3 Record-Triggered Flows, Processo de Aprovação em 2 Níveis, Dynamic Forms, Apex Callout ViaCEP e Triggers. *(Squad 2, Squad 3 e Squad 4)*
-* **Sprint 3 — LWC & Analytics:** 3 Componentes LWC, Testes Unitários ($\ge 85\%$), Dashboards Executivo/Operacional e App GeoLead AI. *(Squad 4)*
+* **Sprint 1 — Fundação:** Modelagem dos 7 Objetos, Fórmulas de ROI, Permission Sets e Role Hierarchy. *(Squad 1 e Segurança)*
+* **Sprint 2 — Engenharia:** 2 Record-Triggered Flows, Processo de Aprovação em 2 Níveis, Dynamic Forms, Apex Callout ViaCEP e Triggers. *(Squad 2, Squad 3 e Squad 4)*
+* **Sprint 3 — LWC & Analytics:** 2 Componentes LWC, Testes Unitários ($\ge 85\%$), Dashboards Executivo/Operacional e App GeoLead AI. *(Squad 4)*
 
 ### Convenção de Smart Commits (Rastreabilidade Git ➔ Jira)
 Todos os commits devem referenciar a chave do card correspondente no Jira:
@@ -224,74 +210,58 @@ git commit -m "SCRUM-27: test(apex) criacao de HttpCalloutMockFactory com cobert
 
 ## 6. Arquitetura do Repositório (`force-app`)
 
-O repositório segue o padrão modular do **Salesforce DX (SFDX)**:
-
 ```text
 geolead-ai/
-├── .forceignore
 ├── sfdx-project.json
-├── README.md                              <-- Documentação Oficial da Solução
+├── scripts/apex/seed-data.apex            # Dados de demonstração
+├── docs/GUIA_SALESFORCE.md                # Deploy e configuração na org
 └── force-app/main/default/
-    ├── applications/
-    │   └── GeoLead_AI.app-meta.xml        # Lightning App Personalizada
+    ├── applications/GeoLead_AI.app-meta.xml
     ├── classes/
-    │   ├── ViaCEPCalloutService.cls       # Serviço de Callout REST para ViaCEP
-    │   ├── ViaCEPCalloutServiceTest.cls   # Testes unitários com Mock (> 85%)
-    │   ├── ViaCEPQueueable.cls            # Chamada assíncrona para governança
-    │   ├── CampanhaTriggerHandler.cls     # Trigger Framework Handler
-    │   └── HttpCalloutMockFactory.cls     # Utilitário de Mocks de Teste
-    ├── flows/
-    │   ├── Roteamento_Territorial.flow-meta.xml
-    │   ├── SLA_Transbordo_Lead.flow-meta.xml
-    │   ├── Historico_Conversao.flow-meta.xml
-    │   └── Cadastro_Lead_Screen_Flow.flow-meta.xml
-    ├── lwc/
-    │   ├── regionalLeadCockpit/           # Cockpit do SDR com semáforo de SLA
-    │   ├── cepAddressLookup/              # Buscador e validador visual de CEP
-    │   └── aiSalesPitchAssistant/         # Assistente de abordagem regional
-    ├── objects/
-    │   ├── Campanha_Regional__c/          # Objeto principal de campanhas
-    │   ├── Interesse_Captado__c/          # Leads e oportunidades captadas
-    │   ├── Lead_Score__c/                 # Notas e explicabilidade do lead
-    │   ├── Regiao_Comercial__c/           # Segmentação geográfica e praças
-    │   ├── Historico_Conversao__c/        # Auditoria de fechamento de vendas
-    │   ├── Meta_Regional__c/              # Metas financeiras por território
-    │   └── Endereco_Integrado__c/         # Endereço normalizado e logs ViaCEP
-    ├── permissionsets/
-    │   ├── GeoLead_Auditor.permissionset-meta.xml
-    │   └── GeoLead_Manager.permissionset-meta.xml
-    ├── profiles/
-    │   ├── Perfil_Operacional.profile-meta.xml
-    │   ├── Perfil_Gestor.profile-meta.xml
-    │   └── Perfil_Administrativo.profile-meta.xml
-    └── triggers/
-        ├── CampanhaTrigger.trigger
-        └── InteresseCaptadoTrigger.trigger
+    │   ├── ViaCEPService / ViaCEPQueueable         # Integração ViaCEP
+    │   ├── TerritorialRoutingService               # Roteamento por UF/cidade
+    │   ├── LeadScoringService                      # Score explicável
+    │   ├── *TriggerHandler (Campanha, InteresseCaptado, EnderecoIntegrado, HistoricoConversao)
+    │   ├── GeoLeadCockpitController / GeoLeadCaptureController   # Backend dos LWCs
+    │   └── *Test, ViaCEPCalloutMock, GeoLeadTestDataFactory      # Testes
+    ├── triggers/                  # 4 triggers (só delegam ao handler)
+    ├── flows/                     # SLA_Transbordo_30min, Conversao_Gera_Historico
+    ├── lwc/                       # geoLeadCockpit, geoLeadCapture
+    ├── objects/                   # 7 objetos, campos, validation rules
+    ├── permissionsets/            # Manager, SDR, Auditor
+    ├── roles/                     # Diretor > Coordenador > SDR
+    ├── remoteSiteSettings/        # ViaCEP
+    └── tabs/
 ```
 
 ---
 
 ## 7. Como Fazer Deploy e Testar na Org
 
-### 1. Autenticar na Org Salesforce
+Resumo (detalhes e solução de erros em [`docs/GUIA_SALESFORCE.md`](docs/GUIA_SALESFORCE.md)):
+
 ```bash
-sf org login web -a geolead-org
+sf org login web -a geolead
+sf project deploy start -o geolead -d force-app/main/default/objects
+sf project deploy start -o geolead -d force-app/main/default/classes -d force-app/main/default/triggers -d force-app/main/default/remoteSiteSettings
+sf project deploy start -o geolead -d force-app/main/default/lwc -d force-app/main/default/applications -d force-app/main/default/tabs
+sf project deploy start -o geolead -d force-app/main/default/permissionsets -d force-app/main/default/roles
+sf project deploy start -o geolead -d force-app/main/default/flows
+sf org assign permset -n GeoLead_AI_Manager -o geolead
+sf apex run -f scripts/apex/seed-data.apex -o geolead
+sf apex run test -c -r human -w 10 -o geolead
 ```
 
-### 2. Realizar o Deploy dos Metadados
-```bash
-sf project deploy start -o geolead-org
-```
+---
 
-### 3. Atribuir os Permission Sets
-```bash
-sf org assign permset -n GeoLead_Manager -o geolead-org
-```
+## 8. Limitações Conhecidas e Próximos Passos
 
-### 4. Executar os Testes Unitários com Relatório de Cobertura
-```bash
-sf apex run test -c -r human -o geolead-org
-```
+* O código foi checado por análise estática (sintaxe Apex, compilação dos LWCs, XML válido). **Deploy e testes precisam ser rodados na org**; a cobertura real só se mede lá.
+* O score é por regras com pesos fixos. Os valores de nota por canal/cargo são premissas de negócio, a calibrar com histórico real.
+* O pitch é por template. Próximo passo: trocar por Prompt Builder / Einstein, mantendo o template como fallback.
+* Sharing Rules e dashboards são configurados na org, não versionados aqui. Approval Process, Record Types e List Views estão versionados em `force-app` (ver `docs/GUIA_SALESFORCE.md`, seções 3.6, 3.7, 7.2 e 7.3).
+* Roteamento por UF/cidade não trata conflito de fronteira entre filiais além da regra "cidade-polo, depois maior taxa".
+* O ViaCEP é um serviço público sem SLA; em falha o lead entra com status "Erro na Consulta" e pode ser reprocessado.
 
 ---
 
